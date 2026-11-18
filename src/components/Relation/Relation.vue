@@ -33,6 +33,7 @@
                      :num_curations="cur_counts[hash]"
                      :llm_correctness="stmt.llm_correctness"
                      :evidence="stmt.evidence"
+                     :evidence_page="evidence_pages ? evidence_pages[hash] : null"
                      :total_evidence="evidence_counts[hash]"
                      :context_queries="context_queries"
                      :init_expanded="Object.keys(stmts).length === 1"></statement>
@@ -55,6 +56,7 @@
 </template>
 
 <script>
+  import responseError from '../responseError'
   import CorrectnessIndicator from '../CorrectnessIndicator'
   import piecemeal_mixin from "../piecemeal_mixin";
 
@@ -85,6 +87,7 @@
         searching: false,
         cur_counts: null,
         evidence_counts: null,
+        evidence_pages: null,
         search_failed: null,
       }
     },
@@ -114,6 +117,10 @@
         query_strs.push("with_english=true");
         query_strs.push("with_cur_counts=true");
         query_strs.push("filter_ev=true");
+        // Opt-in server-side evidence ranking; set by the host page only
+        // when the backend has it enabled.
+        if (this.$evidence_sort)
+          query_strs.push("evidence_sort=" + encodeURIComponent(this.$evidence_sort));
 
         let query_str = [...query_strs, ...this.context_queries].join('&');
         window.console.log(this.$stmt_url);
@@ -135,9 +142,10 @@
           this.stmt_source_counts = resp_json.source_counts;
           this.cur_counts = resp_json.num_curations;
           this.evidence_counts = resp_json.evidence_counts;
+          this.evidence_pages = resp_json.evidence_pages || null;
           this.search_failed = null;
         } else {
-          this.search_failed = `(${resp.status}) ${resp.statusText}`
+          this.search_failed = responseError(resp)
           success = false;
         }
         this.searching = false;

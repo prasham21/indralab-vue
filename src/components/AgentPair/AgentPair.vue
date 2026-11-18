@@ -46,6 +46,7 @@
 </template>
 
 <script>
+  import responseError from '../responseError'
   import CorrectnessIndicator from '../CorrectnessIndicator'
   import piecemeal_mixin from '../piecemeal_mixin'
 
@@ -118,7 +119,7 @@
           this.evidence_counts = resp_json.evidence_counts;
           this.search_failed = null;
         } else {
-          this.search_failed = `(${resp.status}) ${resp.statusText}`
+          this.search_failed = responseError(resp)
           success = false;
         }
         this.searching = false;

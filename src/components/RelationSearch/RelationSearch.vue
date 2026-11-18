@@ -193,6 +193,7 @@
 </template>
 
 <script>
+  import responseError from '../responseError'
   import piecemeal_mixin from "../piecemeal_mixin";
   import roleBtn1 from '@/image/role_button1.png'
   import roleBtn2 from '@/image/role_button2.png'
@@ -417,7 +418,7 @@
 
         // Check that the query is good (exit if not)
         if (resp.status !== 200) {
-          this.search_error = `(${resp.status}) ${resp.statusText}`;
+          this.search_error = responseError(resp);
           this.searching = false;
           return false;
         }

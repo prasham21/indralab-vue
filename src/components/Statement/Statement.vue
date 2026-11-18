@@ -32,8 +32,8 @@
       <div class="col">
         <div class="container">
           <div class='ev-list' v-show='show_list'>
-            <evidence v-for='ev in list_shown'
-                      :key='ev.source_hash'
+            <evidence v-for='(ev, index) in list_shown'
+                      :key='`${hash}:${ev.source_hash}:${index}`'
                       v-bind='ev'
                       :stmt_hash='hash'/>
             <div class="text-center load-error" v-if="load_failure">
@@ -59,8 +59,10 @@
 </template>
 
 <script>
+  import responseError from '../responseError'
   import CorrectnessIndicator from '../CorrectnessIndicator'
   import piecemeal_mixin from '../piecemeal_mixin'
+  import evidencePages from '../evidencePages'
 
   export default {
     name: "Statement",
@@ -99,25 +101,54 @@
         type: String,
         default: null
       },
+      // Per-statement page metadata from a ranked (evidence_sort) response.
+      evidence_page: {
+        type: Object,
+        default: null
+      },
       badges: Array
     },
     data: function() {
+      // Cursor mode only when the host opted in AND the server answered with
+      // page metadata; otherwise the legacy load-more path is unchanged.
+      const page_state = this.$evidence_sort
+        ? evidencePages.pageState(this.evidence_page, this.evidence) : null;
       return {
         show_list: false,
         searching: false,
         loaded: false,
-        loaded_evidence: null,
+        // In cursor mode keep one local array and append to it in place, so
+        // the piecemeal watcher does not trigger extra page requests.
+        loaded_evidence: page_state ? (this.evidence || []).slice() : null,
+        page_state: page_state,
+        page_request_version: 0,
         load_failure: null,
       }
     },
     created: function () {
       this.show_list = this.init_expanded;
     },
+    watch: {
+      evidence_page: function(page) {
+        // A fresh response for the same statement may have different filters
+        // or a different generation. Discard the old cursor and pending reply.
+        this.page_request_version = (this.page_request_version || 0) + 1;
+        this.page_state = this.$evidence_sort
+          ? evidencePages.pageState(page, this.evidence) : null;
+        this.loaded_evidence = this.page_state ? (this.evidence || []).slice() : null;
+        this.loaded = false;
+        this.searching = false;
+        this.load_failure = null;
+        this.end_n = Math.min(10, (this.evidence || []).length);
+      }
+    },
     methods: {
       getMore: async function() {
         /**
          * Get more evidence for this statement (e.g. hash)
          */
+        if (this.page_state)
+          return this.getNextPage();
         if (this.searching || this.loaded)
           return false;
 
@@ -144,12 +175,65 @@
           this.loaded = true;
           this.load_failure = null;
         } else {
-          this.load_failure = `(${resp.status}) ${resp.statusText}`;
+          this.load_failure = responseError(resp);
           success = false;
         }
 
         this.searching = false;
         return success;
+      },
+      getNextPage: async function() {
+        /**
+         * Fetch the next server-ranked page (bounded) and append it in
+         * server order. One request at a time; no client-side re-ranking.
+         */
+        if (this.searching || !this.page_state.has_more)
+          return false;
+        const requestVersion = this.page_request_version || 0;
+        this.searching = true;
+        let params = [
+          'format=json-js',
+          'with_english=true',
+          'with_cur_counts=true',
+          'filter_ev=true',
+          'ev_limit=10',
+          'evidence_sort=' + encodeURIComponent(this.$evidence_sort),
+          'evidence_cursor=' + encodeURIComponent(this.page_state.cursor)
+        ];
+        if (this.context_queries != null)
+          params = [...params, ...this.context_queries]
+        try {
+          const resp = await fetch(this.evidence_url + this.hash
+                  + '?' + params.join('&'));
+          if (requestVersion !== (this.page_request_version || 0)) return false;
+          let success = true;
+          if (resp.status === 200) {
+            const resp_json = await resp.json();
+            if (requestVersion !== (this.page_request_version || 0)) return false;
+            const stmt = resp_json.statements[this.hash];
+            const page = resp_json.evidence_pages
+              ? resp_json.evidence_pages[this.hash] : null;
+            const res = evidencePages.appendPage(
+              this.page_state, this.loaded_evidence, page,
+              stmt ? stmt.evidence : []);
+            this.loaded_evidence.push(
+              ...res.evidence.slice(this.loaded_evidence.length));
+            this.page_state = res.state;
+            this.loaded = !res.state.has_more;
+            this.load_failure = null;
+          } else {
+            this.load_failure = responseError(resp);
+            success = false;
+          }
+          return success;
+        } catch (error) {
+          if (requestVersion === (this.page_request_version || 0))
+            this.load_failure = 'Could not load more evidence. Please try again';
+          return false;
+        } finally {
+          if (requestVersion === (this.page_request_version || 0))
+            this.searching = false;
+        }
       },
       toggleList: function() {
         if (this.evidence == null || this.evidence.length === 0 )
@@ -161,6 +245,10 @@
     },
     computed: {
       show_load_more: function() {
+        if (this.page_state)
+          return this.show_buttons || (this.page_state.has_more
+                                       && Boolean(this.list_shown)
+                                       && this.list_shown.length > 0);
         return this.show_buttons || (
           this.loadable
           && !this.loaded
