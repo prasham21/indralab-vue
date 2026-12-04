@@ -72,6 +72,7 @@
       </div>
       <div class='col-10'>
         <span v-html='always_text'></span>
+        <provenance-classification :classification="provenance_classification" />
       </div>
       <div class='col-1 text-right'>
         <ref-link :text_refs="text_refs"></ref-link>
@@ -93,8 +94,10 @@
 </template>
 
 <script>
+  import ProvenanceClassification from '../ProvenanceClassification.vue'
   export default {
     name: "Evidence",
+    components: { ProvenanceClassification },
     props: {
       text: String,
       pmid: String,
@@ -113,6 +116,7 @@
       stmt_hash: String,
       original_json: Object,
       llm_verification: Object,
+      provenance_classification: Object,
     },
     data: function () {
       return {
